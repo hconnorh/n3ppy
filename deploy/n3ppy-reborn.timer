@@ -1,0 +1,12 @@
+# Installed by `make reborn-install`.
+[Unit]
+Description=n3ppy — poll the deploy branch for new commits
+
+[Timer]
+OnBootSec=2min
+# Measured from when the last run finished, so a long deploy never queues runs.
+OnUnitInactiveSec=60s
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

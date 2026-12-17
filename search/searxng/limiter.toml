@@ -1,0 +1,17 @@
+# n3ppy SearXNG rate limiter — relaxed for local agent use.
+# The limiter itself is disabled in settings.yml (server.limiter: false)
+# because the only client is the search-shim on the compose network. This file
+# exists so that if the limiter is ever re-enabled, it doesn't throttle the
+# agent: link_token requires fetching a CSS-linked token the shim's plain HTTP
+# client never loads, so it must stay off.
+
+[botdetection.ip_limit]
+link_token = false
+
+[botdetection.ip_lists]
+pass_ip = [
+  "10.0.0.0/8",       # docker compose networks
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "127.0.0.0/8",
+]

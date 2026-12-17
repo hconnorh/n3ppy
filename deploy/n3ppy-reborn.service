@@ -1,0 +1,15 @@
+# Installed by `make reborn-install`, which fills in the paths. Runs as the
+# deploy user (in the docker group), never as root.
+[Unit]
+Description=n3ppy — deploy the deploy branch when it moves, roll back if unhealthy
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=__N3PPY_USER__
+WorkingDirectory=__N3PPY_ROOT__
+ExecStart=__N3PPY_ROOT__/deploy/runner.sh
+# A cold image build from the pinned upstream git tag is 15-30 min; this is a
+# ceiling for a hung build, not an expected duration.
+TimeoutStartSec=45min

@@ -1,0 +1,287 @@
+# n3ppy: OpenClaw built from pinned upstream source, plus its sidecars.
+# To upgrade OpenClaw, bump the tag in both `build.context` and `image`.
+# ${TAILNET_IP} (from .env) is the Tailscale IP, or 127.0.0.1 on a laptop. Never 0.0.0.0.
+# The project name is pinned so the network is always n3ppy_default.
+name: n3ppy
+
+services:
+  n3ppy:
+    build:
+      context: https://github.com/openclaw/openclaw.git#v2026.7.1
+    image: n3ppy-openclaw:v2026.7.1
+    container_name: n3ppy
+    restart: unless-stopped
+    user: "1000:1000"
+    mem_limit: 4g
+    cpus: 3.0
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+      - NET_ADMIN
+    # Binds all interfaces inside the container so the port and health sidecar can
+    # reach it; the host only exposes the Tailscale bind, behind OPENCLAW_GATEWAY_TOKEN.
+    # Needs `make bootstrap` once, or it exits with "Missing config".
+    command: ["node", "openclaw.mjs", "gateway", "--bind", "lan", "--port", "18789"]
+    environment:
+      # Pin container paths so host values from .env never leak in.
+      HOME: /home/node
+      OPENCLAW_HOME: /home/node
+      OPENCLAW_STATE_DIR: /home/node/.openclaw
+      OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
+      OPENCLAW_CONFIG_DIR: /home/node/.openclaw
+      OPENCLAW_WORKSPACE_DIR: /home/node/.openclaw/workspace
+    volumes:
+      # Runtime state (config, sessions, credentials) — agent-owned, not versioned
+      - ./sandbox/.openclaw:/home/node/.openclaw
+      # The agent's workspace, its own git repo (nested: upstream's default path).
+      - ./sandbox/workspace:/home/node/.openclaw/workspace
+      # Auth-profile secrets — must persist or pairing dies with the container
+      - ./sandbox/.openclaw-auth:/home/node/.config/openclaw
+      # Redeploy handshake with the host runner (docs/SETUP.md §11). Not under
+      # workspace/, because it is runtime state and the indexer reads workspace/.
+      - ./sandbox/deploy:/home/node/deploy
+    env_file:
+      - .env
+    ports:
+      - "${TAILNET_IP}:18789:18789"
+    healthcheck:
+      # Gateway serves /healthz before config loads — safe shallow liveness probe
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:18789/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # --- web search (wikis/SEARCH-SPEC.md) ----------------------------------
+  # SearXNG has no host port: only the shim reaches it, and OpenClaw must go
+  # through the shim or failover is lost.
+  searxng:
+    image: searxng/searxng:latest
+    container_name: n3ppy-searxng
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      # uwsgi setup needs these three; everything else is dropped
+      - CHOWN
+      - SETGID
+      - SETUID
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET}
+      SEARXNG_BASE_URL: http://searxng:8080/
+    volumes:
+      # Read-only file mounts, so generated files never land in the repo.
+      - ./search/searxng/settings.yml:/etc/searxng/settings.yml:ro
+      - ./search/searxng/limiter.toml:/etc/searxng/limiter.toml:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "1"
+
+  # Failover shim: SearXNG first, Perplexity when it fails (off without a key).
+  # The key lives in .env.search, read only here; in the main .env it would
+  # reach the gateway and bypass the shim.
+  search-shim:
+    build:
+      context: ./search/shim
+    image: n3ppy-search-shim:0.1.0
+    container_name: n3ppy-search-shim
+    restart: unless-stopped
+    user: "1000:1000"
+    mem_limit: 256m
+    cpus: 0.5
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SEARXNG_UPSTREAM: http://searxng:8080
+    env_file:
+      # Optional; defaults apply without it.
+      - path: .env.search
+        required: false
+    volumes:
+      # Keeps the Perplexity daily counter across restarts.
+      - search-shim-state:/data
+    ports:
+      # Loopback only, for curl checks on the server.
+      - "127.0.0.1:18791:8080"
+    depends_on:
+      - searxng
+
+  # --- knowledge tier (wikis/OPENSEARCH-SPEC.md) ----------------------------
+  # Hybrid index over the workspace, plus a store the agent uses directly.
+  # Security plugin OFF: internal network only, and the agent is meant to have
+  # full access. If 9200 is ever bound beyond loopback, turn it on first.
+
+  # One-shot: chown the snapshots volume to uid 1000 (Docker creates it as root),
+  # or registering the snapshot repo fails.
+  opensearch-init:
+    image: opensearchproject/opensearch:3.8.0
+    container_name: n3ppy-opensearch-init
+    user: "0:0"
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /snapshots && chown 1000:1000 /snapshots && echo 'snapshots dir ready (1000:1000)'"]
+    volumes:
+      - opensearch-snapshots:/snapshots
+
+  opensearch:
+    image: opensearchproject/opensearch:3.8.0
+    container_name: n3ppy-opensearch
+    restart: unless-stopped
+    mem_limit: 1536m
+    cpus: 2.0
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      discovery.type: single-node
+      cluster.name: n3ppy
+      node.name: opensearch
+      bootstrap.memory_lock: "true"
+      # Small heap: this box shares 8 GB with the gateway.
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      # Filesystem snapshot repo — the insurance for agent-owned agent-* indices
+      path.repo: /usr/share/opensearch/snapshots
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+      - opensearch-snapshots:/usr/share/opensearch/snapshots
+    ports:
+      - "127.0.0.1:18793:9200"
+    depends_on:
+      opensearch-init:
+        condition: service_completed_successfully
+    healthcheck:
+      # Gate on green; single node with no replicas should always reach it.
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9200/_cluster/health | grep -q '\"status\":\"green\"'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+
+  # CPU embeddings, shared by the knowledge sidecar, OpenClaw's memory search and
+  # the agent. One model, kept loaded.
+  ollama:
+    image: ollama/ollama:0.32.15
+    container_name: n3ppy-ollama
+    restart: unless-stopped
+    mem_limit: 2560m
+    cpus: 3.0
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      OLLAMA_KEEP_ALIVE: 24h
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+    volumes:
+      # Named volume, so `docker system prune -a` never forces a re-download.
+      - ollama-models:/root/.ollama
+    ports:
+      - "127.0.0.1:18794:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  # One-shot model pull; no-op after the first run.
+  ollama-pull:
+    image: ollama/ollama:0.32.15
+    container_name: n3ppy-ollama-pull
+    restart: "no"
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c", "until ollama pull ${EMBED_MODEL:-nomic-embed-text}; do echo 'ollama not ready, retrying...'; sleep 2; done"]
+    depends_on:
+      - ollama
+
+  # Our sidecar: chunk, embed, index and search, as MCP tools and a REST API.
+  # Reads the workspace read-only; writes only to n3ppy-knowledge* indices.
+  knowledge:
+    build:
+      # knowledge/ so the index and pipeline definitions ship with the code.
+      context: ./knowledge
+      dockerfile: sidecar/Dockerfile
+    image: n3ppy-knowledge:0.1.0
+    container_name: n3ppy-knowledge
+    restart: unless-stopped
+    user: "1000:1000"
+    mem_limit: 512m
+    cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
+    # Least privilege: only the vars it needs, never the whole .env
+    environment:
+      OPENSEARCH_URL: http://opensearch:9200
+      OLLAMA_URL: http://ollama:11434
+      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+      INDEX_ROOTS: /workspace
+    env_file:
+      # Chunking/search tunables. Optional — defaults apply when absent.
+      - path: .env.knowledge
+        required: false
+    volumes:
+      - ./sandbox/workspace:/workspace:ro
+      - knowledge-state:/data
+    ports:
+      # Loopback only, for curl checks on the server.
+      - "127.0.0.1:18792:8080"
+    depends_on:
+      opensearch:
+        condition: service_healthy
+      ollama-pull:
+        condition: service_completed_successfully
+
+  health:
+    build:
+      context: ./health
+    image: n3ppy-health:0.1.0
+    container_name: n3ppy-health
+    restart: unless-stopped
+    user: "1000:1000"
+    mem_limit: 256m
+    cpus: 0.5
+    security_opt:
+      - no-new-privileges:true
+    # Least privilege: only the two vars it needs, not the full .env
+    environment:
+      HEALTH_TOKEN: ${HEALTH_TOKEN}
+      GATEWAY_PROBE_URL: http://n3ppy:18789/healthz
+    ports:
+      - "${TAILNET_IP}:18790:18790"
+    depends_on:
+      - n3ppy
+    healthcheck:
+      # Liveness only (image default probes /livez); GET /health reports gateway state
+      test: ["CMD", "python", "-c", "import os,sys,urllib.request;req=urllib.request.Request('http://127.0.0.1:18790/livez',headers={'Authorization':'Bearer '+os.environ.get('HEALTH_TOKEN','')});sys.exit(0 if urllib.request.urlopen(req,timeout=5).status==200 else 1)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  search-shim-state:
+  opensearch-data:
+  opensearch-snapshots:
+  ollama-models:
+  knowledge-state:

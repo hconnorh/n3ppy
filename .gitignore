@@ -1,0 +1,58 @@
+# Secrets — never committed (the *.example templates are)
+.env
+.env.*
+!.env*.example
+*.key
+*.pem
+.git-credentials
+
+# The agent's world — runtime state, credentials, sessions, logs, and its own
+# separately-versioned workspace and memory. Never part of this repo.
+sandbox/
+
+# Rendered by `make reborn-install` — host-specific paths, never versioned
+deploy/.rendered/
+
+# Data that only ever lives in Docker volumes; ignored in case a bind mount or
+# a local export lands here
+data/
+volumes/
+snapshots/
+*.dump
+*.sql.gz
+
+# Logs
+*.log
+logs/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Node, build output
+node_modules/
+dist/
+build/
+
+# OS and editor junk
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# Local Claude Code settings
+.claude/settings.local.json
+
+# Your own notes that must never be published (e.g. the as-built server record)
+private/
+
+# Host deploy state (deploy/runner.sh): what is running, what failed
+deploy/.state/

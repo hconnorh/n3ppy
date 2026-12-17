@@ -1,0 +1,6 @@
+fastapi==0.121.2
+uvicorn==0.41.0
+httpx==0.28.1
+pathspec==0.12.1
+pypdf==6.4.0
+mcp==2.0.0

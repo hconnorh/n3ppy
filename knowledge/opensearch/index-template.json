@@ -1,0 +1,102 @@
+{
+  "settings": {
+    "index": {
+      "knn": true,
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "5s"
+    },
+    "analysis": {
+      "filter": {
+        "code_delimiter": {
+          "type": "word_delimiter_graph",
+          "split_on_case_change": true,
+          "split_on_numerics": true,
+          "preserve_original": true
+        }
+      },
+      "analyzer": {
+        "code": {
+          "tokenizer": "whitespace",
+          "filter": [
+            "code_delimiter",
+            "lowercase"
+          ]
+        }
+      }
+    }
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "source": {
+        "type": "keyword"
+      },
+      "kind": {
+        "type": "keyword"
+      },
+      "path": {
+        "type": "keyword",
+        "fields": {
+          "text": {
+            "type": "text",
+            "analyzer": "code"
+          }
+        }
+      },
+      "repo": {
+        "type": "keyword"
+      },
+      "lang": {
+        "type": "keyword"
+      },
+      "chunk": {
+        "type": "integer"
+      },
+      "line_start": {
+        "type": "integer"
+      },
+      "line_end": {
+        "type": "integer"
+      },
+      "page": {
+        "type": "integer"
+      },
+      "text": {
+        "type": "text",
+        "analyzer": "english",
+        "fields": {
+          "code": {
+            "type": "text",
+            "analyzer": "code"
+          }
+        }
+      },
+      "embedding": {
+        "type": "knn_vector",
+        "dimension": 768,
+        "space_type": "cosinesimil",
+        "method": {
+          "name": "hnsw",
+          "engine": "lucene",
+          "parameters": {
+            "m": 16,
+            "ef_construction": 128
+          }
+        }
+      },
+      "embed_model": {
+        "type": "keyword"
+      },
+      "content_hash": {
+        "type": "keyword"
+      },
+      "mtime": {
+        "type": "date"
+      },
+      "indexed_at": {
+        "type": "date"
+      }
+    }
+  }
+}

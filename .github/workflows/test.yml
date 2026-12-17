@@ -1,0 +1,29 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unit tests (make test)
+        run: make test
+
+      - name: Shell syntax
+        run: |
+          bash -n deploy/reborn.sh deploy/runner.sh deploy/test_runner.sh deploy/test_agent_reborn.sh
+          sh -n deploy/agent-reborn.sh deploy/repos-sync.sh
+          shellcheck -S error deploy/*.sh
+
+      - name: Compose file is valid
+        run: |
+          cp .env.example .env
+          docker compose config -q

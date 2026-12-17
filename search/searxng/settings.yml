@@ -1,0 +1,44 @@
+# n3ppy SearXNG — merged over the image defaults (use_default_settings: true).
+# Consumed by the search-shim only; the container has no published host port.
+
+use_default_settings: true
+
+server:
+  # Real value comes from the SEARXNG_SECRET env var (compose), which
+  # overrides this placeholder. Never put the secret in this file.
+  secret_key: "overridden-by-SEARXNG_SECRET-env"
+  limiter: false        # agent traffic comes from a trusted local source
+  image_proxy: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  formats:
+    - html
+    - json              # REQUIRED — without json, /search?format=json returns 403
+
+# Engine redundancy is the FIRST line of failover (Perplexity is the second):
+# any single engine getting captcha'd or rate-limited degrades quality instead
+# of causing total failure. General web engines are weighted above niche ones.
+engines:
+  - name: google
+    disabled: false
+    weight: 2
+  - name: bing
+    disabled: false
+    weight: 2
+  - name: duckduckgo
+    disabled: false
+    weight: 2
+  - name: brave
+    disabled: false
+    weight: 2
+  - name: startpage
+    disabled: false
+    weight: 2
+  - name: mojeek
+    disabled: false
+    weight: 1
+  - name: wikipedia
+    disabled: false
+    weight: 1
