@@ -38,6 +38,8 @@ The flow is **merge → build → health check → (roll back)** (see
 
 ## Run it
 
+Deploy loop verified.
+
 You need Docker, `make`, Tailscale, a Slack app in Socket Mode, an Anthropic
 API key, and a GitHub bot account for the agent.
 
